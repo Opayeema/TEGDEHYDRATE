@@ -90,6 +90,7 @@ async function bootstrap() {
     showToast,
     updateTitleSummary,
     openExamDiagnosisModal,
+    openMissionCompleteModal,
     updateHudTopReadouts,
     renderDrawerContent,
     syncHudVisibility,
@@ -130,20 +131,23 @@ async function bootstrap() {
         state.mission.completed = true;
         const stars = state.mission.remainingSec > state.mission.durationSec * 0.5 ? 3 : state.mission.remainingSec > state.mission.durationSec * 0.2 ? 2 : 1;
         state.progress.missionStars[state.mission.id] = Math.max(stars, state.progress.missionStars[state.mission.id] || 0);
+        let promotedToRank = null;
         if (state.mission.rank >= state.progress.rank && state.progress.rank < 6) {
           const rankMissions = CAREER_MISSIONS.filter((m) => m.rank === state.mission.rank);
           const cleared = rankMissions.filter((m) => (state.progress.missionStars[m.id] || 0) > 0).length;
           if (cleared >= rankMissions.length - 1 || state.mission.id.endsWith('_m4') || state.mission.id.endsWith('_m5')) {
             state.progress.rank = Math.min(6, state.mission.rank + 1);
-            showToast(`Mission Complete (${stars}★)! Promoted to Rank ${state.progress.rank}!`, 'var(--healthy)');
-          } else {
-            showToast(`Mission Complete (${stars}★)!`, 'var(--healthy)');
+            promotedToRank = state.progress.rank;
           }
-        } else {
-          showToast(`Mission Complete (${stars}★)!`, 'var(--healthy)');
         }
         saveProgress(state.progress);
         updateTitleSummary();
+        openMissionCompleteModal({
+          mission: state.mission,
+          stars,
+          elapsedSec: state.mission.elapsedSec,
+          promotedToRank,
+        });
       }
     }
   
@@ -195,7 +199,7 @@ async function bootstrap() {
     const simDt = rawDt * state.speedMult;
 
     state.simTimeSec += simDt;
-    state.shiftHour = (state.shiftHour + simDt * 0.025) % 24;
+    state.shiftHour = (state.shiftHour + simDt * 0.04) % 24;
     sceneController.updateSkyAndShiftLighting(state.shiftHour);
 
     state.metrics = computeTegProcess(state.params, state.levels);
@@ -209,6 +213,7 @@ async function bootstrap() {
     sceneController.stepCameraDamping(rawDt);
     sceneController.updateSceneVisuals(rawDt, state.simTimeSec);
     sceneController.renderFrame();
+    sceneController.updateUnitLabels();
 
     frameTimerAcc += rawDt;
     if (frameTimerAcc >= 0.25) {

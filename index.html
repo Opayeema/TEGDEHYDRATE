@@ -73,6 +73,20 @@
       <symbol id="ic-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square">
         <path d="M12 3v12"/><polyline points="7 11 12 16 17 11"/><path d="M4 17v3h16v-3"/>
       </symbol>
+      <symbol id="ic-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="square">
+        <polyline points="4 12.5 9.5 18 20 6"/>
+      </symbol>
+      <symbol id="ic-star" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.5">
+        <polygon points="12 2.5 14.9 8.7 21.7 9.5 16.7 14.2 18 21 12 17.6 6 21 7.3 14.2 2.3 9.5 9.1 8.7"/>
+      </symbol>
+      <symbol id="ic-external" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square">
+        <path d="M14 4h6v6"/><line x1="20" y1="4" x2="10" y2="14"/><path d="M18 14v5H5V6h5"/>
+      </symbol>
+      <symbol id="ic-legend" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square">
+        <circle cx="6" cy="7" r="2"/><line x1="11" y1="7" x2="20" y2="7"/>
+        <circle cx="6" cy="12" r="2"/><line x1="11" y1="12" x2="20" y2="12"/>
+        <circle cx="6" cy="17" r="2"/><line x1="11" y1="17" x2="20" y2="17"/>
+      </symbol>
     </defs>
   </svg>
 
@@ -131,11 +145,22 @@
 
   <!-- Minimal Game HUD -->
   <div id="hud-root">
-    <!-- Top-Left Status Chip -->
-    <button type="button" id="hud-status-chip" aria-label="Mission status and rank">
-      <span class="health-dot" id="hud-health-dot"></span>
-      <span class="chip-title" id="hud-chip-title">Rank 1 · Startup Loop</span>
-      <span class="chip-timer" id="hud-chip-timer">04:00</span>
+    <!-- Fixed-size, close-fading, overlap-culled equipment labels -->
+    <div id="unit-labels-layer" aria-hidden="true"></div>
+
+    <!-- Top-Left Status Chip (with live Goal line & green tick) -->
+    <button type="button" id="hud-status-chip" aria-label="Mission status, goal, and rank">
+      <div class="chip-row-top">
+        <span class="health-dot" id="hud-health-dot"></span>
+        <span class="chip-title" id="hud-chip-title">Rank 1 · Startup Loop</span>
+        <span class="chip-timer" id="hud-chip-timer">04:00</span>
+      </div>
+      <div class="chip-row-goal" id="hud-goal-row">
+        <span class="goal-tick" id="hud-goal-tick" aria-hidden="true">
+          <svg width="12" height="12"><use href="#ic-check"/></svg>
+        </span>
+        <span class="chip-goal-text" id="hud-chip-goal">GOAL: dry gas below 7 lb/MMscf</span>
+      </div>
     </button>
 
     <!-- Top-Right Dry-Gas Water Spec Readout -->
@@ -176,7 +201,7 @@
     <aside id="hud-drawer" aria-label="Instrument Drawer">
       <div class="drawer-head">
         <span class="drawer-title" id="drawer-title">CONTROLS</span>
-        <button type="button" class="icon-btn" id="btn-close-drawer" aria-label="Close drawer" style="width:28px;height:28px">&times;</button>
+        <button type="button" class="icon-btn" id="btn-close-drawer" aria-label="Close drawer">&times;</button>
       </div>
       <div class="drawer-body" id="drawer-body"></div>
     </aside>
@@ -188,21 +213,37 @@
           <div class="pop-tag" id="pop-tag">V-101</div>
           <div class="pop-name" id="pop-name">TEG Absorber</div>
         </div>
-        <button type="button" class="icon-btn" id="btn-close-pop" aria-label="Close tag" style="width:28px;height:28px">&times;</button>
+        <button type="button" class="icon-btn" id="btn-close-pop" aria-label="Close tag">&times;</button>
       </div>
       <div class="pop-reading" id="pop-reading">DP: 0.34 bar | Dry: 3.2 lb</div>
       <div id="pop-mini-ctrl"></div>
       <div class="field-wheel" id="pop-field-actions"></div>
     </div>
 
+    <!-- Collapsible Stream Colour Legend -->
+    <div id="stream-legend" class="collapsed">
+      <button type="button" id="stream-legend-toggle" aria-expanded="false" aria-controls="stream-legend-body">
+        <svg width="16" height="16"><use href="#ic-legend"/></svg>
+        <span>Streams</span>
+      </button>
+      <div id="stream-legend-body" role="list" aria-label="Stream colour legend">
+        <div class="legend-item" role="listitem"><span class="legend-swatch" style="background:var(--wet-gas)"></span><span>Wet Gas</span></div>
+        <div class="legend-item" role="listitem"><span class="legend-swatch" style="background:var(--dry-gas)"></span><span>Dry Gas</span></div>
+        <div class="legend-item" role="listitem"><span class="legend-swatch" style="background:var(--rich-teg)"></span><span>Rich TEG</span></div>
+        <div class="legend-item" role="listitem"><span class="legend-swatch" style="background:var(--lean-teg)"></span><span>Lean TEG</span></div>
+        <div class="legend-item" role="listitem"><span class="legend-swatch" style="background:var(--vent-vapor)"></span><span>Steam / Vapor</span></div>
+        <div class="legend-item" role="listitem"><span class="legend-swatch" style="background:var(--flame)"></span><span>Flare / Flame</span></div>
+      </div>
+    </div>
+
     <!-- Bottom-Right Shift Clock / Controls -->
     <div id="shift-pill">
       <span id="shift-time-label">SHIFT 08:00</span>
-      <button type="button" class="btn btn-sm" id="btn-exam-submit" style="display:none;min-height:26px;border-color:var(--wet-gas);color:var(--wet-gas)">Submit Diagnosis</button>
+      <button type="button" class="btn btn-sm" id="btn-exam-submit" style="display:none;border-color:var(--wet-gas);color:var(--wet-gas)">Submit Diagnosis</button>
     </div>
 
     <div id="cinema-restore-hint">Double-tap or press H to restore HUD</div>
-    <div id="toast-banner"><span id="toast-text"></span><button type="button" class="icon-btn" id="btn-toast-close" aria-label="Dismiss" style="width:24px;height:24px">&times;</button></div>
+    <div id="toast-banner"><span id="toast-text"></span><button type="button" class="icon-btn" id="btn-toast-close" aria-label="Dismiss">&times;</button></div>
   </div>
 
   <!-- Rank 1 45s Spotlight Tutorial -->
@@ -245,6 +286,38 @@
         <button type="button" class="btn btn-sm" id="btn-close-exam">Close</button>
       </div>
       <div class="modal-body" id="exam-modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Mission Complete Card Modal -->
+  <div id="modal-mission-complete" class="modal-backdrop" role="dialog" aria-label="Mission Complete">
+    <div class="modal-box mc-box">
+      <div class="modal-head">
+        <div>
+          <div class="kicker" id="mc-kicker" style="color:var(--healthy)">Mission Complete</div>
+          <div id="mc-title" style="font-size:20px;font-weight:700;text-transform:uppercase">Dry the Morning Feed</div>
+        </div>
+        <button type="button" class="icon-btn" id="btn-close-mc" aria-label="Close mission summary">&times;</button>
+      </div>
+      <div class="modal-body mc-body">
+        <div class="mc-hero">
+          <div class="mc-stars" id="mc-stars" aria-label="Stars earned"></div>
+          <div class="mc-stat">
+            <span class="kicker">Completion Time</span>
+            <span class="mono mc-time" id="mc-time">00:42</span>
+          </div>
+        </div>
+        <div class="mc-promo" id="mc-promo" style="display:none"></div>
+        <div class="inst-box">
+          <div class="kicker" style="color:var(--dry-gas)">What Fixed It</div>
+          <p class="mc-summary" id="mc-summary"></p>
+        </div>
+        <div class="mc-actions">
+          <button type="button" class="btn" id="btn-mc-retry">Retry</button>
+          <button type="button" class="btn" id="btn-mc-map">Career Map</button>
+          <button type="button" class="btn btn-primary" id="btn-mc-next">Next Mission</button>
+        </div>
+      </div>
     </div>
   </div>
 

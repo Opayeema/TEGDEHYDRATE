@@ -104,29 +104,44 @@ if (typeof standaloneMql.addEventListener === 'function') {
 let updateServiceWorker: (reloadPage?: boolean) => Promise<void> = async () => {};
 
 if ('serviceWorker' in navigator) {
-  updateServiceWorker = registerSW({
-    immediate: true,
-    onOfflineReady() {
-      status.offlineReady = true;
-      notify();
-    },
-    onNeedRefresh() {
-      status.updateAvailable = true;
-      notify();
-    },
-    onRegisteredSW(_swUrl, registration) {
-      if (!registration) return;
-      // Warm Three.js CDN runtime cache once SW controls the page
-      navigator.serviceWorker.ready
-        .then(() => {
-          if (!navigator.onLine) return;
-          for (const url of THREE_CDN_ASSETS) {
-            fetch(url, {mode: 'cors'}).catch(() => {});
-          }
-        })
+  if (import.meta.env.DEV) {
+    // Clean up any stale dev service worker or cached pre-refactor HTML in preview browsers
+    navigator.serviceWorker
+      .getRegistrations()
+      .then((registrations) => Promise.all(registrations.map((reg) => reg.unregister())))
+      .catch(() => {});
+    if ('caches' in window) {
+      caches
+        .keys()
+        .then((keys) => Promise.all(keys.map((key) => caches.delete(key))))
         .catch(() => {});
-    },
-  });
+    }
+  } else {
+    updateServiceWorker = registerSW({
+      immediate: true,
+      onOfflineReady() {
+        status.offlineReady = true;
+        notify();
+      },
+      onNeedRefresh() {
+        status.updateAvailable = true;
+        notify();
+      },
+      onRegisteredSW(_swUrl, registration) {
+        if (!registration) return;
+        registration.update().catch(() => {});
+        // Warm Three.js CDN runtime cache once SW controls the page
+        navigator.serviceWorker.ready
+          .then(() => {
+            if (!navigator.onLine) return;
+            for (const url of THREE_CDN_ASSETS) {
+              fetch(url, {mode: 'cors'}).catch(() => {});
+            }
+          })
+          .catch(() => {});
+      },
+    });
+  }
 }
 
 window.__TEG_PWA__ = {

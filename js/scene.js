@@ -100,16 +100,16 @@ export function createSceneController({ THREE, OrbitControls, RoomEnvironment, s
   scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
   scene.environmentIntensity = 0.65;
   
-  camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.2, 160);
-  camera.position.set(0.4, 8.9, 19.2);
+  camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.2, 180);
+  camera.position.set(-1.1, 6.4, 16.0);
   
   controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
   controls.dampingFactor = 0.08;
   controls.maxPolarAngle = Math.PI * 0.485;
-  controls.minDistance = 4.2;
-  controls.maxDistance = 36;
-  controls.target.set(-0.4, 2.0, 0);
+  controls.minDistance = 3.6;
+  controls.maxDistance = 34;
+  controls.target.set(-0.6, 2.25, -0.35);
   controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
   
   // Lights & Day/Night Sky
@@ -151,18 +151,66 @@ export function createSceneController({ THREE, OrbitControls, RoomEnvironment, s
     floodLights.push(pt);
   });
   
-  // Sky Dome
-  const skyCanvas = document.createElement('canvas');
-  skyCanvas.width = 4; skyCanvas.height = 128;
-  const skyCtx = skyCanvas.getContext('2d');
-  const skyTex = new THREE.CanvasTexture(skyCanvas);
-  skyTex.colorSpace = THREE.SRGBColorSpace;
+  // Horizon Gradient Sky Dome (GLSL shader — zero canvas redraws, no purple/indigo)
+  const skyUniforms = {
+    uZenith: { value: new THREE.Color(0x1f313b) },
+    uMid: { value: new THREE.Color(0x3a4f57) },
+    uHorizon: { value: new THREE.Color(0x9b8060) },
+    uGround: { value: new THREE.Color(0x101417) },
+    uSunDir: { value: new THREE.Vector3(0.55, 0.45, -0.65).normalize() },
+    uSunColor: { value: new THREE.Color(0xffdfa8) },
+    uSunStrength: { value: 0.7 },
+  };
   const skyDome = new THREE.Mesh(
-    new THREE.SphereGeometry(78, 24, 16),
-    new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, depthWrite: false, fog: false })
+    new THREE.SphereGeometry(95, 28, 20),
+    new THREE.ShaderMaterial({
+      uniforms: skyUniforms,
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+      vertexShader: `
+        varying vec3 vWorldDir;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldDir = normalize(position);
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uZenith;
+        uniform vec3 uMid;
+        uniform vec3 uHorizon;
+        uniform vec3 uGround;
+        uniform vec3 uSunDir;
+        uniform vec3 uSunColor;
+        uniform float uSunStrength;
+        varying vec3 vWorldDir;
+        void main() {
+          vec3 d = normalize(vWorldDir);
+          float h = d.y;
+          vec3 col;
+          if (h >= -0.02) {
+            float hh = max(0.0, h + 0.02);
+            float band1 = smoothstep(0.0, 0.18, hh);
+            float band2 = smoothstep(0.14, 0.72, hh);
+            col = mix(uHorizon, uMid, band1);
+            col = mix(col, uZenith, band2);
+          } else {
+            col = mix(uHorizon, uGround, smoothstep(-0.02, -0.32, h));
+          }
+          float sunAmt = max(0.0, dot(d, normalize(uSunDir)));
+          float halo = pow(sunAmt, 8.0) * 0.38 * uSunStrength;
+          float disc = smoothstep(0.996, 0.999, sunAmt) * 0.9 * uSunStrength;
+          col += uSunColor * (halo + disc);
+          gl_FragColor = vec4(col, 1.0);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }
+      `,
+    })
   );
   scene.add(skyDome);
-  
+
   function applyQualityTier(tier) {
     state.qualityTier = tier;
     const effectiveTier = isSoftwareGl ? 'light' : tier;
@@ -183,25 +231,56 @@ export function createSceneController({ THREE, OrbitControls, RoomEnvironment, s
     }
   }
   applyQualityTier(state.qualityTier);
-  
-  // Ground & Industrial Concrete/Gravel Pad + Steel Skid
-  const groundMat = new THREE.MeshStandardMaterial({ color: 0x24282b, roughness: 0.95, metalness: 0.05 });
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(140, 140), groundMat);
+
+  // Subtle dark matte gravel/asphalt noise texture for industrial ground contrast
+  function createGroundTexture() {
+    const c = document.createElement('canvas');
+    c.width = 128; c.height = 128;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#14181b';
+    ctx.fillRect(0, 0, 128, 128);
+    for (let i = 0; i < 1800; i++) {
+      const v = 16 + Math.floor(Math.random() * 18);
+      ctx.fillStyle = `rgb(${v},${v + 2},${v + 4})`;
+      ctx.fillRect(Math.random() * 128, Math.random() * 128, 2, 2);
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(28, 28);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  // Darker Ground & Industrial Concrete Pad + Steel Skid
+  const groundMat = new THREE.MeshStandardMaterial({ map: createGroundTexture(), color: 0x161b1f, roughness: 0.97, metalness: 0.04 });
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(160, 160), groundMat);
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
   scene.add(ground);
-  
-  const padMat = new THREE.MeshStandardMaterial({ color: 0x30363b, roughness: 0.88, metalness: 0.08 });
+
+  // Subtle fog fades far ground into horizon without a dark horizontal seam
+  scene.fog = new THREE.FogExp2(0x6c7c80, 0.017);
+
+  const padMat = new THREE.MeshStandardMaterial({ color: 0x20262b, roughness: 0.92, metalness: 0.06 });
   const concretePad = new THREE.Mesh(new THREE.BoxGeometry(24.5, 0.14, 12.8), padMat);
   concretePad.position.set(-0.5, 0.07, -0.6);
   concretePad.receiveShadow = true;
   scene.add(concretePad);
-  
-  const skidMat = new THREE.MeshStandardMaterial({ color: 0x454f55, roughness: 0.52, metalness: 0.68 });
+
+  const skidMat = new THREE.MeshStandardMaterial({ color: 0x2f373e, roughness: 0.54, metalness: 0.72 });
   const skidDeck = new THREE.Mesh(new THREE.BoxGeometry(21.2, 0.24, 9.8), skidMat);
   skidDeck.position.set(-0.6, 0.2, -0.5);
   skidDeck.receiveShadow = true;
   scene.add(skidDeck);
+
+  const skidTrimMat = new THREE.MeshStandardMaterial({ color: 0xd9a441, roughness: 0.55, metalness: 0.35 });
+  const frontTrim = new THREE.Mesh(new THREE.BoxGeometry(21.24, 0.06, 0.08), skidTrimMat);
+  frontTrim.position.set(-0.6, 0.31, 4.4);
+  scene.add(frontTrim);
+  const backTrim = new THREE.Mesh(new THREE.BoxGeometry(21.24, 0.06, 0.08), skidTrimMat);
+  backTrim.position.set(-0.6, 0.31, -5.4);
+  scene.add(backTrim);
   
   // Perimeter Fence Posts (InstancedMesh)
   const fencePositions = [];
@@ -238,8 +317,11 @@ export function createSceneController({ THREE, OrbitControls, RoomEnvironment, s
   const clickableTargets = [];
   const unitGroups = {};
   const unitBeacons = {};
-  const unitSprites = {};
-  
+  const unitLabelAnchors = {};
+  const unitLabelEls = {};
+  const labelsLayer = document.getElementById('unit-labels-layer');
+  if (labelsLayer) labelsLayer.innerHTML = '';
+
   function registerUnit(unitId, group, beaconY = 3.2) {
     unitGroups[unitId] = group;
     group.userData.unitId = unitId;
@@ -251,7 +333,7 @@ export function createSceneController({ THREE, OrbitControls, RoomEnvironment, s
         clickableTargets.push(obj);
       }
     });
-  
+
     // Alarm beacon sphere on top of unit
     const bGeo = new THREE.SphereGeometry(0.14, 10, 10);
     const bMat = new THREE.MeshBasicMaterial({ color: PALETTE.healthy });
@@ -259,30 +341,21 @@ export function createSceneController({ THREE, OrbitControls, RoomEnvironment, s
     beacon.position.set(0, beaconY, 0);
     group.add(beacon);
     unitBeacons[unitId] = beacon;
-  
-    // Crisp P&ID tag sprite
-    const c = document.createElement('canvas');
-    c.width = 192; c.height = 64;
-    const g = c.getContext('2d');
-    g.fillStyle = '#14181B';
-    g.fillRect(4, 10, 184, 44);
-    g.strokeStyle = '#5FD0C4';
-    g.lineWidth = 4;
-    g.strokeRect(4, 10, 184, 44);
-    g.fillStyle = '#ECE8DF';
-    g.font = 'bold 28px monospace';
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.fillText(unitId, 96, 33);
-    const spTex = new THREE.CanvasTexture(c);
-    spTex.colorSpace = THREE.SRGBColorSpace;
-    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: spTex, depthTest: false }));
-    sp.scale.set(1.25, 0.42, 1);
-    sp.position.set(0, beaconY + 0.48, 0);
-    sp.userData.unitId = unitId;
-    group.add(sp);
-    unitSprites[unitId] = sp;
-    clickableTargets.push(sp);
+
+    // Anchor object for fixed-size screen-space HTML label
+    const anchor = new THREE.Object3D();
+    anchor.position.set(0, beaconY + 0.32, 0);
+    group.add(anchor);
+    unitLabelAnchors[unitId] = anchor;
+
+    if (labelsLayer) {
+      const el = document.createElement('div');
+      el.className = 'unit-label';
+      el.dataset.unit = unitId;
+      el.innerHTML = `<span class="ul-dot"></span><span>${unitId}</span>`;
+      labelsLayer.appendChild(el);
+      unitLabelEls[unitId] = el;
+    }
   }
   
   // 1. V-101 ABSORBER / CONTACTOR (tallest column at -6.8, 0.26, 0)
@@ -351,6 +424,38 @@ export function createSceneController({ THREE, OrbitControls, RoomEnvironment, s
     }
   }
   rebuildAbsorberInternals();
+
+  // Rising gas bubbles inside V-101 absorber trays (clearly visible in X-ray view)
+  const bubbleCount = isSoftwareGl ? 60 : 108;
+  const bubbleGeo = new THREE.SphereGeometry(0.055, 7, 6);
+  const bubbleMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.72,
+    depthWrite: false,
+  });
+  const bubbleInst = new THREE.InstancedMesh(bubbleGeo, bubbleMat, bubbleCount);
+  bubbleInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  const bubbleMeta = [];
+  for (let i = 0; i < bubbleCount; i++) {
+    const angle = Math.random() * Math.PI * 2;
+    const radius = 0.08 + Math.random() * 0.44;
+    bubbleMeta.push({
+      angle,
+      radius,
+      phase: Math.random(),
+      speed: 0.65 + Math.random() * 0.7,
+      wobbleFreq: 1.8 + Math.random() * 2.4,
+      baseScale: 0.65 + Math.random() * 0.85,
+    });
+    bubbleInst.setColorAt(i, new THREE.Color(PALETTE.wetGas));
+  }
+  if (bubbleInst.instanceColor) bubbleInst.instanceColor.needsUpdate = true;
+  v101.add(bubbleInst);
+  const bubbleColorWet = new THREE.Color(PALETTE.wetGas);
+  const bubbleColorDry = new THREE.Color(PALETTE.dryGas);
+  const bubbleColorTmp = new THREE.Color();
+
   // Side ladder & top service platform on V-101
   const v101Plat = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.95, 0.06, 16), darkSteelMat);
   v101Plat.position.y = 5.45;
@@ -439,10 +544,158 @@ export function createSceneController({ THREE, OrbitControls, RoomEnvironment, s
   const flueStack = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.18, 2.8, 12), darkSteelMat);
   flueStack.position.set(-1.15, 3.25, -0.35);
   h101.add(flueStack);
-  const flameCone = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.55, 12), new THREE.MeshBasicMaterial({ color: PALETTE.flame }));
-  flameCone.rotation.z = Math.PI / 2;
-  flameCone.position.set(1.0, 1.65, 0);
-  h101.add(flameCone);
+  // Reusable procedural flame ShaderMaterial (turbulent rising tongues, hot core -> orange edge)
+  function createFlameMaterial(initialIntensity = 1.0) {
+    return new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uIntensity: { value: initialIntensity },
+      },
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      vertexShader: `
+        varying vec2 vUv;
+        uniform float uTime;
+        void main() {
+          vUv = uv;
+          vec3 p = position;
+          float sway = pow(uv.y, 1.5) * 0.14;
+          p.x += sin(uTime * 8.5 + uv.y * 5.0) * sway;
+          p.z += cos(uTime * 7.2 + uv.y * 4.2) * sway * 0.6;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+        }
+      `,
+      fragmentShader: `
+        varying vec2 vUv;
+        uniform float uTime;
+        uniform float uIntensity;
+        float hash(vec2 p) {
+          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+        }
+        float noise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          float a = hash(i);
+          float b = hash(i + vec2(1.0, 0.0));
+          float c = hash(i + vec2(0.0, 1.0));
+          float d = hash(i + vec2(1.0, 1.0));
+          return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+        }
+        float fbm(vec2 p) {
+          float v = 0.0;
+          float a = 0.5;
+          for (int i = 0; i < 4; i++) {
+            v += a * noise(p);
+            p *= 2.05;
+            a *= 0.5;
+          }
+          return v;
+        }
+        void main() {
+          vec2 uv = vUv;
+          float xCentered = abs(uv.x - 0.5) * 2.0;
+          float n = fbm(vec2(uv.x * 3.8, uv.y * 3.2 - uTime * 3.8));
+          float n2 = fbm(vec2(uv.x * 6.5 + 3.1, uv.y * 5.0 - uTime * 5.4));
+          float width = mix(0.95, 0.06, pow(uv.y, 0.85));
+          float shape = 1.0 - smoothstep(width * 0.25, width + (n - 0.35) * 0.42, xCentered);
+          float tipFade = smoothstep(1.0, 0.18, uv.y + (n2 - 0.5) * 0.28);
+          float baseFade = smoothstep(0.0, 0.12, uv.y);
+          float alpha = clamp(shape * tipFade * baseFade * 1.45, 0.0, 1.0);
+          float core = (1.0 - smoothstep(0.0, 0.42, xCentered)) * (1.0 - smoothstep(0.0, 0.55, uv.y));
+          vec3 outerCol = vec3(0.96, 0.32, 0.06);
+          vec3 midCol = vec3(1.0, 0.68, 0.18);
+          vec3 coreCol = vec3(1.0, 0.96, 0.78);
+          vec3 col = mix(outerCol, midCol, smoothstep(0.1, 0.75, alpha));
+          col = mix(col, coreCol, clamp(core * 1.25, 0.0, 1.0));
+          gl_FragColor = vec4(col * (1.1 + 0.5 * uIntensity), alpha);
+        }
+      `,
+    });
+  }
+
+  // Soft additive radial glow sprite texture for flare & burner halos
+  function createGlowTexture(innerHex, midHex) {
+    const c = document.createElement('canvas');
+    c.width = 128; c.height = 128;
+    const g = c.getContext('2d');
+    const grad = g.createRadialGradient(64, 64, 2, 64, 64, 62);
+    grad.addColorStop(0.0, innerHex);
+    grad.addColorStop(0.28, midHex);
+    grad.addColorStop(0.62, 'rgba(242, 107, 33, 0.16)');
+    grad.addColorStop(1.0, 'rgba(242, 107, 33, 0.0)');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 128, 128);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+  const flareGlowTex = createGlowTexture('rgba(255, 240, 190, 0.95)', 'rgba(255, 138, 42, 0.55)');
+
+  // Heat shimmer GLSL ShaderMaterial for hot rising plume above flare and flue stack
+  function createHeatShimmerMaterial(opacity = 0.22) {
+    return new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uOpacity: { value: opacity },
+      },
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      vertexShader: `
+        varying vec2 vUv;
+        uniform float uTime;
+        void main() {
+          vUv = uv;
+          vec3 p = position;
+          float wave = sin(uv.y * 10.0 - uTime * 6.5) * 0.08 * uv.y;
+          p.x += wave;
+          p.z += cos(uv.y * 8.5 - uTime * 5.2) * 0.06 * uv.y;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+        }
+      `,
+      fragmentShader: `
+        varying vec2 vUv;
+        uniform float uTime;
+        uniform float uOpacity;
+        void main() {
+          float center = 1.0 - smoothstep(0.0, 0.5, abs(vUv.x - 0.5));
+          float band1 = sin(vUv.y * 20.0 - uTime * 9.0 + vUv.x * 6.0) * 0.5 + 0.5;
+          float band2 = sin(vUv.y * 34.0 - uTime * 13.5 - vUv.x * 8.0) * 0.5 + 0.5;
+          float fade = smoothstep(0.0, 0.16, vUv.y) * smoothstep(1.0, 0.18, vUv.y);
+          float alpha = center * fade * (0.35 + 0.65 * band1 * band2) * uOpacity;
+          vec3 col = mix(vec3(0.95, 0.72, 0.42), vec3(0.92, 0.90, 0.84), vUv.y);
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
+    });
+  }
+
+  const burnerFlameMat = createFlameMaterial(0.9);
+  const burnerFlameGroup = new THREE.Group();
+  burnerFlameGroup.position.set(1.22, 1.65, 0);
+  burnerFlameGroup.rotation.z = Math.PI / 2;
+  for (let i = 0; i < 2; i++) {
+    const p = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.88, 1, 8), burnerFlameMat);
+    p.position.y = 0.42;
+    p.rotation.y = (i * Math.PI) / 2;
+    burnerFlameGroup.add(p);
+  }
+  h101.add(burnerFlameGroup);
+
+  const flueShimmerMat = createHeatShimmerMaterial(0.18);
+  const flueShimmer = new THREE.Group();
+  flueShimmer.position.set(-1.15, 5.45, -0.35);
+  for (let i = 0; i < 2; i++) {
+    const sh = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 2.2, 1, 10), flueShimmerMat);
+    sh.rotation.y = (i * Math.PI) / 2;
+    flueShimmer.add(sh);
+  }
+  h101.add(flueShimmer);
+
   scene.add(h101);
   registerUnit('H-101', h101, 3.3);
   
@@ -501,14 +754,47 @@ export function createSceneController({ THREE, OrbitControls, RoomEnvironment, s
   const flTip = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.14, 0.45, 12), dangerOrangeMat);
   flTip.position.y = 5.2;
   fl101.add(flTip);
-  const flFlame = new THREE.Mesh(new THREE.ConeGeometry(0.36, 1.1, 12), new THREE.MeshBasicMaterial({ color: PALETTE.flame }));
-  flFlame.position.y = 5.85;
-  fl101.add(flFlame);
-  const flLight = new THREE.PointLight(PALETTE.flame, 1.4, 14, 1.6);
-  flLight.position.set(0, 6.0, 0);
+  // Volumetric crossed animated flame replacing orange cone on FL-101
+  const flareFlameMat = createFlameMaterial(1.1);
+  const flFlameGroup = new THREE.Group();
+  flFlameGroup.position.set(0, 5.38, 0);
+  for (let i = 0; i < 3; i++) {
+    const fp = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 1.75, 1, 10), flareFlameMat);
+    fp.position.y = 0.85;
+    fp.rotation.y = (i * Math.PI) / 3;
+    flFlameGroup.add(fp);
+  }
+  fl101.add(flFlameGroup);
+
+  // Additive radial flare glow halo
+  const flGlowMat = new THREE.SpriteMaterial({
+    map: flareGlowTex,
+    transparent: true,
+    opacity: 0.72,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const flGlow = new THREE.Sprite(flGlowMat);
+  flGlow.position.set(0, 6.0, 0);
+  flGlow.scale.set(2.8, 2.8, 1);
+  fl101.add(flGlow);
+
+  // Heat shimmer above flare flame
+  const flareShimmerMat = createHeatShimmerMaterial(0.24);
+  const flShimmer = new THREE.Group();
+  flShimmer.position.set(0, 7.6, 0);
+  for (let i = 0; i < 2; i++) {
+    const sh = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 2.6, 1, 10), flareShimmerMat);
+    sh.rotation.y = (i * Math.PI) / 2;
+    flShimmer.add(sh);
+  }
+  fl101.add(flShimmer);
+
+  const flLight = new THREE.PointLight(0xff8c2f, 2.6, 18, 1.5);
+  flLight.position.set(0, 6.2, 0);
   fl101.add(flLight);
   scene.add(fl101);
-  registerUnit('FL-101', fl101, 6.6);
+  registerUnit('FL-101', fl101, 7.35);
   
   // 9. INLINE CONTROL VALVES (LCV-101, LCV-102, PCV-102)
   function createValveUnit(id, x, y, z) {
@@ -535,27 +821,29 @@ export function createSceneController({ THREE, OrbitControls, RoomEnvironment, s
   // PIPING TUBES & INSTANCED STREAM CHEVRONS
   // =========================================================================
   const pipeData = [];
-  const totalChevronsPerPipe = isSoftwareGl ? 6 : 10;
-  const totalChevrons = STREAM_PATHS.length * totalChevronsPerPipe;
-  const chevronGeo = new THREE.ConeGeometry(0.09, 0.24, 6);
+  const maxChevronsPerPipe = isSoftwareGl ? 6 : 8;
+  const totalChevrons = STREAM_PATHS.length * maxChevronsPerPipe;
+  const chevronGeo = new THREE.ConeGeometry(0.125, 0.34, 6);
   chevronGeo.rotateX(Math.PI / 2);
   const chevronMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
   const chevronInst = new THREE.InstancedMesh(chevronGeo, chevronMat, totalChevrons);
   scene.add(chevronInst);
-  
+
   STREAM_PATHS.forEach((sp, pipeIdx) => {
     const vectors = sp.pts.map(([x, y, z]) => new THREE.Vector3(x, y, z));
     const curve = new THREE.CatmullRomCurve3(vectors, false, 'catmullrom', 0.15);
-    const tubeGeo = new THREE.TubeGeometry(curve, 32, sp.radius, 8, false);
+    const tubeGeo = new THREE.TubeGeometry(curve, 32, sp.radius, 10, false);
     const tubeMat = new THREE.MeshStandardMaterial({
-      color: sp.color, roughness: 0.36, metalness: 0.45, transparent: true, opacity: 0.52,
+      color: sp.color, roughness: 0.34, metalness: 0.42, transparent: true, opacity: 0.66,
     });
     const tube = new THREE.Mesh(tubeGeo, tubeMat);
     tube.castShadow = true;
     scene.add(tube);
-    pipeData.push({ ...sp, curve, pipeIdx, colorObj: new THREE.Color(sp.color) });
-    for (let k = 0; k < totalChevronsPerPipe; k++) {
-      chevronInst.setColorAt(pipeIdx * totalChevronsPerPipe + k, new THREE.Color(sp.color));
+    const arrowCount = Math.max(2, Math.min(maxChevronsPerPipe, Math.round(curve.getLength() / 1.45)));
+    pipeData.push({ ...sp, curve, pipeIdx, arrowCount, colorObj: new THREE.Color(sp.color) });
+    const brightCol = new THREE.Color(sp.color).lerp(new THREE.Color(0xffffff), 0.22);
+    for (let k = 0; k < maxChevronsPerPipe; k++) {
+      chevronInst.setColorAt(pipeIdx * maxChevronsPerPipe + k, brightCol);
     }
   });
   if (chevronInst.instanceColor) chevronInst.instanceColor.needsUpdate = true;
@@ -615,36 +903,58 @@ export function createSceneController({ THREE, OrbitControls, RoomEnvironment, s
   // =========================================================================
   // DAY / NIGHT CYCLE, CAMERA PRESETS, TAP SELECTION & WORLD-TO-SCREEN ANCHOR
   // =========================================================================
+  let currentDayFrac = 0.65;
+  const cNightZen = new THREE.Color(0x0b1218);
+  const cDayZen = new THREE.Color(0x1b3a4b);
+  const cNightMid = new THREE.Color(0x142026);
+  const cDayMid = new THREE.Color(0x426673);
+  const cNightHor = new THREE.Color(0x20272c);
+  const cDawnHor = new THREE.Color(0xd98f46);
+  const cDayHor = new THREE.Color(0x9aa8a4);
+  const cSunWarm = new THREE.Color(0xffb56b);
+  const cSunDay = new THREE.Color(0xfff1d6);
+
   function updateSkyAndShiftLighting(shiftHour) {
-    // shiftHour in 0..24
+    // shiftHour in 0..24 — subtle day/night arc with warm dawn/dusk horizon band
     const t = ((shiftHour % 24) + 24) % 24;
-    const dayFrac = Math.max(0, Math.sin(((t - 6) / 12) * Math.PI)); // 1 at noon, 0 at night
-    const topC = new THREE.Color().lerpColors(new THREE.Color(0x0b1014), new THREE.Color(0x283a44), dayFrac);
-    const botC = new THREE.Color().lerpColors(new THREE.Color(0x161a1d), new THREE.Color(0x646f73), dayFrac);
-    const grad = skyCtx.createLinearGradient(0, 0, 0, 128);
-    grad.addColorStop(0, '#' + topC.getHexString());
-    grad.addColorStop(0.55, '#' + botC.getHexString());
-    grad.addColorStop(1, '#14181B');
-    skyCtx.fillStyle = grad;
-    skyCtx.fillRect(0, 0, 4, 128);
-    skyTex.needsUpdate = true;
-  
-    scene.fog.color.copy(botC);
-    sunLight.intensity = 0.25 + dayFrac * 1.75;
-    hemiLight.intensity = 0.35 + dayFrac * 0.45;
-    const floodStrength = (1 - dayFrac) * 1.9 + 0.15;
+    const rawSin = Math.sin(((t - 6) / 12) * Math.PI); // 1 at noon, -1 at midnight
+    const dayFrac = Math.max(0, Math.min(1, rawSin));
+    const twilight = Math.max(0, 1 - Math.abs(rawSin) * 2.5); // peaks at sunrise/sunset
+    currentDayFrac = dayFrac;
+
+    skyUniforms.uZenith.value.lerpColors(cNightZen, cDayZen, dayFrac);
+    skyUniforms.uMid.value.lerpColors(cNightMid, cDayMid, dayFrac);
+    skyUniforms.uHorizon.value.lerpColors(cNightHor, cDayHor, dayFrac).lerp(cDawnHor, twilight * 0.58);
+    skyUniforms.uGround.value.copy(skyUniforms.uHorizon.value).multiplyScalar(0.28);
+    skyUniforms.uSunColor.value.lerpColors(cSunWarm, cSunDay, Math.min(1, dayFrac * 1.4));
+    skyUniforms.uSunStrength.value = 0.2 + Math.max(dayFrac, twilight * 0.8) * 0.8;
+
+    const sunAz = ((t - 6) / 12) * Math.PI;
+    const sx = Math.cos(sunAz) * 24;
+    const sy = Math.max(2.5, Math.sin(sunAz) * 22);
+    const sz = -14 + Math.sin(sunAz) * 10;
+    sunLight.position.set(sx, sy, sz);
+    skyUniforms.uSunDir.value.set(sx, Math.max(0.18, sy - 6), sz).normalize();
+
+    scene.fog.color.copy(skyUniforms.uHorizon.value);
+    scene.fog.density = 0.017 + (1 - dayFrac) * 0.004;
+    sunLight.color.copy(skyUniforms.uSunColor.value);
+    sunLight.intensity = 0.24 + dayFrac * 1.72;
+    hemiLight.intensity = 0.28 + dayFrac * 0.48;
+    const floodStrength = (1 - dayFrac) * 2.15 + 0.22;
     for (const fl of floodLights) fl.intensity = floodStrength;
+    floodMat.color.setHex(dayFrac < 0.35 ? 0xffe4aa : 0xd8cdb2);
   }
   updateSkyAndShiftLighting(state.shiftHour);
-  
+
   function setCameraPreset(preset) {
     state.cameraPreset = preset;
     const map = {
-      overview: { pos: [0.4, 8.9, 19.2], look: [-0.4, 2.0, 0] },
-      absorber: { pos: [-2.2, 5.2, 7.6], look: [-6.8, 3.4, 0] },
-      regen: { pos: [8.8, 5.0, 7.8], look: [5.4, 2.2, 0.2] },
-      pump: { pos: [1.5, 4.2, -7.2], look: [1.5, 0.9, -1.6] },
-      flare: { pos: [-2.8, 5.8, -8.5], look: [-6.2, 3.6, -4.0] },
+      overview: { pos: [-1.1, 6.4, 16.0], look: [-0.6, 2.25, -0.35] },
+      absorber: { pos: [-2.4, 4.9, 6.6], look: [-6.8, 3.4, 0] },
+      regen: { pos: [8.8, 4.8, 7.2], look: [5.4, 2.2, 0.2] },
+      pump: { pos: [1.5, 4.0, -6.8], look: [1.5, 0.9, -1.6] },
+      flare: { pos: [-2.8, 5.6, -8.2], look: [-6.2, 3.8, -4.0] },
     };
     const cfg = map[preset] || map.overview;
     state.camTargetPos = new THREE.Vector3(...cfg.pos);
@@ -730,38 +1040,160 @@ export function createSceneController({ THREE, OrbitControls, RoomEnvironment, s
   const tmpTarget = new THREE.Vector3();
   const tmpMat4 = new THREE.Matrix4();
 
+  const labelWorldVec = new THREE.Vector3();
+  const labelProjVec = new THREE.Vector3();
+  const unitIdsList = Object.keys(unitLabelAnchors);
+
+  function rectOverlaps(a, b, pad = 4) {
+    return !(a.r + pad < b.l || a.l - pad > b.r || a.b + pad < b.t || a.t - pad > b.b);
+  }
+
   /**
-   * Synchronizes all animated 3D visuals (impeller, burner flame, vessel fluids,
-   * tray colors, flare, fault FX, steam puffs, alarm beacons, and flow chevrons).
+   * Projects fixed-size HTML equipment tags, fades them smoothly as the camera
+   * approaches, and hides any label that overlaps another label or open UI panel.
+   */
+  function updateUnitLabels() {
+    if (!labelsLayer) return;
+    if (state.screen !== 'playing' || state.cinemaMode || state.hudHiddenIdle) {
+      labelsLayer.style.opacity = '0';
+      return;
+    }
+    labelsLayer.style.opacity = '1';
+
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const occupied = [];
+
+    // Reserve HUD chrome rects so labels never collide with chips/drawer/popover
+    const blockers = [
+      document.getElementById('hud-status-chip'),
+      document.getElementById('hud-drygas-chip'),
+      document.getElementById('hud-dock'),
+      state.activeDrawer ? document.getElementById('hud-drawer') : null,
+      state.selectedUnitId ? document.getElementById('unit-popover') : null,
+    ];
+    for (const bEl of blockers) {
+      if (!bEl) continue;
+      const br = bEl.getBoundingClientRect();
+      if (br.width > 0 && br.height > 0) {
+        occupied.push({ l: br.left, r: br.right, t: br.top, b: br.bottom });
+      }
+    }
+
+    const alarmByUnit = {};
+    for (const a of state.metrics.alarms) {
+      const prev = alarmByUnit[a.equipmentId];
+      if (!prev || a.severity === 'CRIT') alarmByUnit[a.equipmentId] = a.severity;
+    }
+
+    const candidates = [];
+    for (const uid of unitIdsList) {
+      const anchor = unitLabelAnchors[uid];
+      const el = unitLabelEls[uid];
+      if (!anchor || !el) continue;
+
+      anchor.getWorldPosition(labelWorldVec);
+      const dist = camera.position.distanceTo(labelWorldVec);
+      labelProjVec.copy(labelWorldVec).project(camera);
+
+      // Hide behind camera, out of bounds, or too close
+      const closeAlpha = Math.max(0, Math.min(1, (dist - 3.6) / 3.4));
+      if (labelProjVec.z < -1 || labelProjVec.z > 1 || closeAlpha <= 0.04) {
+        el.style.opacity = '0';
+        el.style.visibility = 'hidden';
+        continue;
+      }
+
+      const sx = (labelProjVec.x * 0.5 + 0.5) * w;
+      const sy = (-labelProjVec.y * 0.5 + 0.5) * h;
+      if (sx < 16 || sx > w - 16 || sy < 14 || sy > h - 14) {
+        el.style.opacity = '0';
+        el.style.visibility = 'hidden';
+        continue;
+      }
+
+      const sev = alarmByUnit[uid];
+      const isSelected = state.selectedUnitId === uid;
+      const priority = (isSelected ? 1000 : 0) + (sev === 'CRIT' ? 400 : sev === 'WARN' ? 200 : 0) - dist * 2;
+      const estW = uid.length * 6.5 + 18;
+      const estH = 18;
+      candidates.push({
+        uid,
+        el,
+        sev,
+        isSelected,
+        priority,
+        alpha: closeAlpha,
+        sx,
+        sy,
+        rect: { l: sx - estW / 2, r: sx + estW / 2, t: sy - estH / 2, b: sy + estH / 2 },
+      });
+    }
+
+    candidates.sort((a, b) => b.priority - a.priority);
+    for (const c of candidates) {
+      let overlaps = false;
+      for (const occ of occupied) {
+        if (rectOverlaps(c.rect, occ, 4)) {
+          overlaps = true;
+          break;
+        }
+      }
+      if (overlaps) {
+        c.el.style.opacity = '0';
+        c.el.style.visibility = 'hidden';
+      } else {
+        occupied.push(c.rect);
+        c.el.style.visibility = 'visible';
+        c.el.style.opacity = c.alpha.toFixed(2);
+        c.el.style.transform = `translate3d(${Math.round(c.sx)}px, ${Math.round(c.sy)}px, 0) translate(-50%, -50%)`;
+        c.el.classList.toggle('crit', c.sev === 'CRIT');
+        c.el.classList.toggle('warn', c.sev === 'WARN');
+        c.el.classList.toggle('selected', c.isSelected);
+      }
+    }
+  }
+
+  /**
+   * Synchronizes all animated 3D visuals (impeller, GLSL flames, flare glow,
+   * heat shimmer, rising absorber bubbles, vessel fluids, tray colors, fault FX,
+   * steam puffs, alarm beacons, and flow chevrons).
    *
    * @param {number} dt - Frame delta time in seconds.
    * @param {number} elapsed - Accumulated simulation time in seconds.
    */
   function updateSceneVisuals(dt, elapsed) {
     const m = state.metrics;
-  
+
     // Pump impeller & cavitation shake
     if (!m.isPumpDead) {
       p101Impeller.rotation.x += dt * (4 + m.glycolGpm * 0.6);
     }
     p101.position.x = 1.6 + (m.pumpCavitate ? Math.sin(elapsed * 42) * 0.035 : 0);
-  
-    // Reboiler burner flame & fire tube glow
-    flameCone.visible = !m.burnerOut;
+
+    // Reboiler animated burner flame & fire tube glow
+    burnerFlameGroup.visible = !m.burnerOut;
+    burnerFlameMat.uniforms.uTime.value = elapsed;
+    burnerFlameMat.uniforms.uIntensity.value = m.burnerOut ? 0 : (0.65 + (m.reboilerDutyMMBtuHr / 2.2) * 0.65);
     if (!m.burnerOut) {
-      const s = 0.8 + (m.reboilerDutyMMBtuHr / 2.2) * 0.5 + Math.sin(elapsed * 18) * 0.08;
-      flameCone.scale.set(s, s, s);
+      const s = 0.8 + (m.reboilerDutyMMBtuHr / 2.2) * 0.45 + Math.sin(elapsed * 16) * 0.06;
+      burnerFlameGroup.scale.set(s, s, s);
     }
     fireTubeMat.emissiveIntensity = m.burnerOut ? 0.04 : (0.35 + Math.max(0, m.effectiveReboilerT - 180) * 0.03);
     reboilerCutawaySync();
-  
+
+    // Heat shimmer above H-101 flue stack and FL-101 flare stack
+    flueShimmerMat.uniforms.uTime.value = elapsed;
+    flueShimmerMat.uniforms.uOpacity.value = m.burnerOut ? 0.03 : 0.18;
+    flareShimmerMat.uniforms.uTime.value = elapsed * 1.15;
+
     // Vessel fluids & sight glasses
     v102Fluid.scale.y = Math.max(0.2, state.levels.flashTankLevelPct / 58);
     v104Fluid.scale.x = Math.max(0.25, state.levels.surgeLevelPct / 58);
     const darkSight = state.params.faults.some((f) => ['ctl_sight_fouled', 'gly_solids', 'gly_degradation', 'gly_hydrocarbon'].includes(f));
     v102SightMat.color.setHex(darkSight ? 0x261d17 : PALETTE.richTeg);
     v104SightMat.color.setHex(darkSight ? 0x261d17 : PALETTE.leanTeg);
-  
+
     // Tray fluid color gradient (lean gold -> rich burnt orange)
     const isFoaming = state.params.faults.includes('abs_foaming') || state.params.faults.includes('gly_chemical');
     trayFluidMeshes.forEach((mesh, idx) => {
@@ -771,12 +1203,49 @@ export function createSceneController({ THREE, OrbitControls, RoomEnvironment, s
       if (isFoaming) c.lerp(new THREE.Color(0xf4efe6), 0.45);
       mesh.material.color.copy(c);
     });
-  
-    // Flare stack height
-    const flScale = 0.6 + Math.min(2.2, m.ventGasMscfd / 6);
-    flFlame.scale.set(flScale * 0.85, flScale + Math.sin(elapsed * 14) * 0.14, flScale * 0.85);
-    flLight.intensity = 0.9 + flScale * 0.8;
-  
+
+    // Rising gas bubbles inside V-101 absorber trays (X-ray view)
+    const bubbleVisibility = Math.max(0, Math.min(1, (0.94 - state.xrayOpacity) / 0.45));
+    bubbleInst.visible = bubbleVisibility > 0.04;
+    if (bubbleInst.visible) {
+      bubbleMat.opacity = bubbleVisibility * (isFoaming ? 0.92 : 0.72);
+      const gasSpeedFactor = Math.max(0.25, m.effectiveGasFlow / 45);
+      const yMin = 1.35;
+      const ySpan = 4.0;
+      for (let i = 0; i < bubbleCount; i++) {
+        const bm = bubbleMeta[i];
+        const u = (bm.phase + elapsed * 0.24 * bm.speed * gasSpeedFactor) % 1;
+        const y = yMin + u * ySpan;
+        const wob = Math.sin(elapsed * bm.wobbleFreq + i * 0.7) * 0.045;
+        const rx = Math.cos(bm.angle + elapsed * 0.35) * bm.radius + wob;
+        const rz = Math.sin(bm.angle + elapsed * 0.35) * bm.radius - wob;
+        const foamBoost = isFoaming ? 1.35 : 1.0;
+        const sc = bm.baseScale * foamBoost * (0.7 + 0.5 * Math.sin(u * Math.PI));
+        dummy.position.set(rx, y, rz);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.setScalar(sc);
+        dummy.updateMatrix();
+        bubbleInst.setMatrixAt(i, dummy.matrix);
+        bubbleColorTmp.copy(bubbleColorWet).lerp(bubbleColorDry, u);
+        if (isFoaming) bubbleColorTmp.lerp(bubbleColorDry, 0.2);
+        bubbleInst.setColorAt(i, bubbleColorTmp);
+      }
+      bubbleInst.instanceMatrix.needsUpdate = true;
+      if (bubbleInst.instanceColor) bubbleInst.instanceColor.needsUpdate = true;
+    }
+
+    // Animated FL-101 flare flame, glow halo & dynamic flickering light
+    const flScale = 0.72 + Math.min(2.0, m.ventGasMscfd / 5.5);
+    const flicker = 1 + Math.sin(elapsed * 15) * 0.09 + Math.sin(elapsed * 27.3) * 0.05;
+    flareFlameMat.uniforms.uTime.value = elapsed;
+    flareFlameMat.uniforms.uIntensity.value = 0.9 + flScale * 0.35;
+    flFlameGroup.scale.set(flScale * 0.88, flScale * flicker, flScale * 0.88);
+    flShimmer.position.y = 5.6 + flScale * 1.65;
+    const nightBoost = 1 + (1 - currentDayFrac) * 0.65;
+    flGlow.scale.setScalar((2.2 + flScale * 1.25) * flicker);
+    flGlowMat.opacity = Math.min(0.92, (0.48 + flScale * 0.14) * nightBoost);
+    flLight.intensity = (1.6 + flScale * 1.15) * flicker * nightBoost;
+
     // Fault FX meshes
     spillMesh.visible = m.spillHazard;
     leakCone.visible = m.gasLeak;
@@ -787,7 +1256,7 @@ export function createSceneController({ THREE, OrbitControls, RoomEnvironment, s
         f.scale.y = 0.85 + Math.sin(elapsed * 16 + i) * 0.25;
       });
     }
-  
+
     // Still overhead steam puffs
     steamPuffs.forEach((p, idx) => {
       const ph = (elapsed * (m.burnerOut ? 0.2 : 0.7) + idx / steamPuffs.length) % 1;
@@ -795,31 +1264,36 @@ export function createSceneController({ THREE, OrbitControls, RoomEnvironment, s
       p.position.x = 5.6 + Math.sin(elapsed * 2 + idx) * 0.14;
       p.scale.setScalar(0.6 + ph * 1.1);
     });
-  
+
     // Equipment alarm beacons
     Object.keys(unitBeacons).forEach((uid) => {
       const alm = m.alarms.filter((a) => a.equipmentId === uid);
       const col = alm.some((a) => a.severity === 'CRIT') ? PALETTE.alarm : alm.length > 0 ? PALETTE.wetGas : PALETTE.healthy;
       unitBeacons[uid].material.color.setHex(col);
     });
-  
-    // Instanced pipe flow chevrons
+
+    // Instanced pipe flow chevrons (length-based spacing, unmistakable direction)
     pipeData.forEach((pd) => {
       let spd = 0.18;
       if (pd.flowKey === 'gas') spd = (m.effectiveGasFlow / 45) * 0.34;
       else if (pd.flowKey === 'glycol') spd = m.isPumpDead ? 0 : (m.glycolGpm / 5.5) * 0.24;
       else if (pd.flowKey === 'vent') spd = (m.ventGasMscfd / 3.5) * 0.26;
-      for (let k = 0; k < totalChevronsPerPipe; k++) {
-        const u = ((elapsed * spd + k / totalChevronsPerPipe) % 1 + 1) % 1;
+      for (let k = 0; k < maxChevronsPerPipe; k++) {
+        if (k >= pd.arrowCount || spd === 0) {
+          dummy.scale.set(0.0001, 0.0001, 0.0001);
+          dummy.updateMatrix();
+          chevronInst.setMatrixAt(pd.pipeIdx * maxChevronsPerPipe + k, dummy.matrix);
+          continue;
+        }
+        const u = ((elapsed * spd + k / pd.arrowCount) % 1 + 1) % 1;
         pd.curve.getPointAt(u, tmpPos);
         pd.curve.getTangentAt(u, tmpTan);
         tmpTarget.copy(tmpPos).add(tmpTan);
         dummy.position.copy(tmpPos);
         dummy.lookAt(tmpTarget);
-        const sc = spd === 0 ? 0.001 : 1;
-        dummy.scale.set(sc, sc, sc);
+        dummy.scale.set(1, 1, 1);
         dummy.updateMatrix();
-        chevronInst.setMatrixAt(pd.pipeIdx * totalChevronsPerPipe + k, dummy.matrix);
+        chevronInst.setMatrixAt(pd.pipeIdx * maxChevronsPerPipe + k, dummy.matrix);
       }
     });
     chevronInst.instanceMatrix.needsUpdate = true;
@@ -882,6 +1356,7 @@ export function createSceneController({ THREE, OrbitControls, RoomEnvironment, s
     applyQualityTier,
     updateSkyAndShiftLighting,
     updatePopoverScreenAnchor,
+    updateUnitLabels,
     updateSceneVisuals,
     setXrayOpacity,
     showSelectionRing,

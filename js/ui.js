@@ -127,19 +127,33 @@ export function createUiController({ state, sound, autoStartTest, getSceneContro
   
     const chipTitle = document.getElementById('hud-chip-title');
     const chipTimer = document.getElementById('hud-chip-timer');
+    const chipEl = document.getElementById('hud-status-chip');
+    const chipGoal = document.getElementById('hud-chip-goal');
+    let goalText = 'GOAL: dry gas below 7 lb/MMscf';
+    let goalMet = m.specPass;
+
     if (state.mode === 'career' && state.mission) {
       chipTitle.textContent = `R${state.mission.rank} · ${state.mission.title}`;
       const sec = Math.max(0, Math.ceil(state.mission.remainingSec));
       chipTimer.textContent = `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+      goalText = `GOAL: ${state.mission.goalLabel || 'dry gas below 7 lb/MMscf'}`;
+      goalMet = Boolean(state.mission.goalCheck(state.params, m, state.params.faults));
     } else if (state.mode === 'exam' && state.exam) {
       chipTitle.textContent = `EXAM · ${state.exam.examType.toUpperCase()}`;
       const sec = Math.max(0, Math.ceil(state.exam.remainingSec));
       chipTimer.textContent = `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+      goalText = 'GOAL: hold dry gas below 7 lb/MMscf';
+      goalMet = m.specPass && state.params.faults.length === 0;
     } else {
       chipTitle.textContent = `SANDBOX · ${state.params.faults.length} Fault${state.params.faults.length === 1 ? '' : 's'}`;
       chipTimer.textContent = `${m.tegPurityPct.toFixed(1)}% TEG`;
+      goalText = 'GOAL: dry gas below 7 lb/MMscf';
+      goalMet = m.specPass;
     }
-  
+
+    if (chipGoal) chipGoal.textContent = goalText;
+    if (chipEl) chipEl.classList.toggle('goal-met', goalMet);
+
     const hh = String(Math.floor(state.shiftHour) % 24).padStart(2, '0');
     const mm = String(Math.floor((state.shiftHour % 1) * 60)).padStart(2, '0');
     document.getElementById('shift-time-label').textContent = `SHIFT ${hh}:${mm}`;
@@ -437,6 +451,7 @@ export function createUiController({ state, sound, autoStartTest, getSceneContro
     document.getElementById('drawer-title').textContent = name.toUpperCase();
     renderDrawerContent();
     document.getElementById('hud-drawer').classList.add('open');
+    document.body.classList.add('drawer-open');
     syncHudVisibility();
   }
   
@@ -444,6 +459,7 @@ export function createUiController({ state, sound, autoStartTest, getSceneContro
     state.activeDrawer = null;
     document.querySelectorAll('.dock-btn').forEach((b) => b.classList.remove('active'));
     document.getElementById('hud-drawer').classList.remove('open');
+    document.body.classList.remove('drawer-open');
     syncHudVisibility();
   }
   document.getElementById('btn-close-drawer').addEventListener('click', closeDrawer);
@@ -656,10 +672,10 @@ export function createUiController({ state, sound, autoStartTest, getSceneContro
       modeCard.className = 'inst-box';
       const pwaState = window.__TEG_PWA__ ? window.__TEG_PWA__.getStatus() : { isInstalled: false, isInstallable: false, isIOS: false, isOnline: navigator.onLine };
       modeCard.innerHTML = `<div class="kicker">Game Modes &amp; View</div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px">
-          <button type="button" class="btn btn-sm" id="mn-career">Career Mode</button>
-          <button type="button" class="btn btn-sm btn-warn" id="mn-exam">Live Exam</button>
-          <button type="button" class="btn btn-sm" id="mn-cinema">Cinema HUD (H)</button>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+          <button type="button" class="btn btn-sm" id="mn-career">Career</button>
+          <button type="button" class="btn btn-sm btn-warn" id="mn-exam">LIVE EXAM</button>
+          <button type="button" class="btn btn-sm" id="mn-cinema">Cinema (H)</button>
           <button type="button" class="btn btn-sm" id="mn-fs">Fullscreen</button>
           <button type="button" class="btn btn-sm" id="mn-sound">Audio: ${state.soundEnabled ? 'ON' : 'OFF'}</button>
           <button type="button" class="btn btn-sm" id="mn-reset">Reset Loop</button>
@@ -688,32 +704,64 @@ export function createUiController({ state, sound, autoStartTest, getSceneContro
         mnInstall.addEventListener('click', () => { closeDrawer(); triggerStudentInstall(); });
       }
       body.appendChild(modeCard);
-  
-      // Camera Presets & Speed & Quality
+
+      // Group 1: Camera Views
       const camCard = document.createElement('div');
       camCard.className = 'inst-box';
-      camCard.innerHTML = `<div class="kicker">Camera &amp; Shift Speed</div>
+      camCard.innerHTML = `<div class="kicker" style="color:var(--dry-gas)">Camera Views</div>
         <div class="seg-bar">
-          <button type="button" class="seg-btn" data-cam="overview">Overview</button>
-          <button type="button" class="seg-btn" data-cam="absorber">Absorber</button>
-          <button type="button" class="seg-btn" data-cam="regen">Regen</button>
-          <button type="button" class="seg-btn" data-cam="pump">Pump</button>
-        </div>
+          <button type="button" class="seg-btn ${state.cameraPreset === 'overview' ? 'active' : ''}" data-cam="overview">Overview</button>
+          <button type="button" class="seg-btn ${state.cameraPreset === 'absorber' ? 'active' : ''}" data-cam="absorber">Absorber</button>
+          <button type="button" class="seg-btn ${state.cameraPreset === 'regen' ? 'active' : ''}" data-cam="regen">Regen</button>
+          <button type="button" class="seg-btn ${state.cameraPreset === 'pump' ? 'active' : ''}" data-cam="pump">Pump</button>
+          <button type="button" class="seg-btn ${state.cameraPreset === 'flare' ? 'active' : ''}" data-cam="flare">Flare</button>
+        </div>`;
+      camCard.querySelectorAll('[data-cam]').forEach((b) => b.addEventListener('click', () => {
+        sceneController.setCameraPreset(b.dataset.cam);
+        renderDrawerContent();
+      }));
+      body.appendChild(camCard);
+
+      // Group 2: Shift Speed
+      const spdCard = document.createElement('div');
+      spdCard.className = 'inst-box';
+      spdCard.innerHTML = `<div class="kicker" style="color:var(--lean-teg)">Shift Speed</div>
         <div class="seg-bar">
           <button type="button" class="seg-btn ${state.speedMult === 0.5 ? 'active' : ''}" data-spd="0.5">0.5x</button>
           <button type="button" class="seg-btn ${state.speedMult === 1 ? 'active' : ''}" data-spd="1">1x</button>
           <button type="button" class="seg-btn ${state.speedMult === 2 ? 'active' : ''}" data-spd="2">2x</button>
           <button type="button" class="seg-btn ${state.speedMult === 4 ? 'active' : ''}" data-spd="4">4x</button>
-        </div>
+        </div>`;
+      spdCard.querySelectorAll('[data-spd]').forEach((b) => b.addEventListener('click', () => {
+        state.speedMult = parseFloat(b.dataset.spd);
+        renderDrawerContent();
+      }));
+      body.appendChild(spdCard);
+
+      // Group 3: Graphics Quality
+      const qCard = document.createElement('div');
+      qCard.className = 'inst-box';
+      qCard.innerHTML = `<div class="kicker">Graphics Quality</div>
         <div class="seg-bar">
           <button type="button" class="seg-btn ${state.qualityTier === 'light' ? 'active' : ''}" data-q="light">Light</button>
           <button type="button" class="seg-btn ${state.qualityTier === 'balanced' ? 'active' : ''}" data-q="balanced">Balanced</button>
           <button type="button" class="seg-btn ${state.qualityTier === 'high' ? 'active' : ''}" data-q="high">High</button>
         </div>`;
-      camCard.querySelectorAll('[data-cam]').forEach((b) => b.addEventListener('click', () => sceneController.setCameraPreset(b.dataset.cam)));
-      camCard.querySelectorAll('[data-spd]').forEach((b) => b.addEventListener('click', () => { state.speedMult = parseFloat(b.dataset.spd); renderDrawerContent(); }));
-      camCard.querySelectorAll('[data-q]').forEach((b) => b.addEventListener('click', () => { sceneController.applyQualityTier(b.dataset.q); renderDrawerContent(); }));
-      body.appendChild(camCard);
+      qCard.querySelectorAll('[data-q]').forEach((b) => b.addEventListener('click', () => {
+        sceneController.applyQualityTier(b.dataset.q);
+        renderDrawerContent();
+      }));
+      body.appendChild(qCard);
+
+      // Send Feedback link (GitHub Issues)
+      const fbCard = document.createElement('div');
+      fbCard.className = 'inst-box';
+      fbCard.innerHTML = `<div class="kicker">Feedback &amp; Bug Reports</div>
+        <a class="btn btn-sm" id="mn-feedback" href="${LECTURER_CONFIG.feedbackUrl}" target="_blank" rel="noopener noreferrer" style="width:100%">
+          <span>Send Feedback</span>
+          <svg width="14" height="14" aria-hidden="true"><use href="#ic-external"/></svg>
+        </a>`;
+      body.appendChild(fbCard);
   
       // Sandbox Fault Injector (only in Sandbox mode!)
       if (state.mode === 'sandbox') {
@@ -843,6 +891,84 @@ export function createUiController({ state, sound, autoStartTest, getSceneContro
   document.getElementById('btn-close-career').addEventListener('click', () => {
     document.getElementById('modal-career').classList.remove('open');
   });
+
+  // Mission Complete Card (stars, time, 2-line "what fixed it", Next / Retry)
+  let lastCompletedMissionId = null;
+  function openMissionCompleteModal({ mission, stars, elapsedSec, promotedToRank }) {
+    const modal = document.getElementById('modal-mission-complete');
+    if (!modal || !mission) return;
+    lastCompletedMissionId = mission.id;
+
+    document.getElementById('mc-kicker').textContent = `Rank ${mission.rank} · Mission Complete`;
+    document.getElementById('mc-title').textContent = mission.title;
+
+    const sec = Math.max(0, Math.round(elapsedSec));
+    document.getElementById('mc-time').textContent = `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+
+    const starsEl = document.getElementById('mc-stars');
+    starsEl.innerHTML = [1, 2, 3].map((n) => (
+      `<svg class="mc-star-svg ${n <= stars ? 'earned' : ''}" aria-hidden="true"><use href="#ic-star"/></svg>`
+    )).join('');
+    starsEl.setAttribute('aria-label', `${stars} of 3 stars earned`);
+
+    const promoEl = document.getElementById('mc-promo');
+    if (promotedToRank) {
+      promoEl.style.display = 'block';
+      promoEl.textContent = `Promoted to Rank ${promotedToRank}!`;
+    } else {
+      promoEl.style.display = 'none';
+    }
+
+    const summaryEl = document.getElementById('mc-summary');
+    summaryEl.textContent = mission.fixSummary || 'Process faults cleared and sales gas returned below spec.\nTEG circulation and regeneration heat stabilized.';
+
+    const idx = CAREER_MISSIONS.findIndex((m) => m.id === mission.id);
+    const nextMission = idx >= 0 && idx < CAREER_MISSIONS.length - 1 ? CAREER_MISSIONS[idx + 1] : null;
+    const nextBtn = document.getElementById('btn-mc-next');
+    if (nextMission) {
+      nextBtn.textContent = 'Next Mission';
+      nextBtn.dataset.nextId = nextMission.id;
+    } else {
+      nextBtn.textContent = 'Career Map';
+      nextBtn.dataset.nextId = '';
+    }
+
+    closeDrawer();
+    closeUnitPopover();
+    modal.classList.add('open');
+  }
+
+  function closeMissionCompleteModal() {
+    const modal = document.getElementById('modal-mission-complete');
+    if (modal) modal.classList.remove('open');
+  }
+
+  document.getElementById('btn-close-mc').addEventListener('click', closeMissionCompleteModal);
+  document.getElementById('btn-mc-retry').addEventListener('click', () => {
+    closeMissionCompleteModal();
+    if (lastCompletedMissionId) startCareerMission(lastCompletedMissionId);
+  });
+  document.getElementById('btn-mc-map').addEventListener('click', () => {
+    closeMissionCompleteModal();
+    openCareerModal();
+  });
+  document.getElementById('btn-mc-next').addEventListener('click', (e) => {
+    const nextId = e.currentTarget.dataset.nextId;
+    closeMissionCompleteModal();
+    if (nextId) startCareerMission(nextId);
+    else openCareerModal();
+  });
+
+  // Collapsible Stream Colour Legend toggle
+  const legendWrap = document.getElementById('stream-legend');
+  const legendToggle = document.getElementById('stream-legend-toggle');
+  if (legendWrap && legendToggle) {
+    legendToggle.addEventListener('click', () => {
+      registerUserActivity();
+      const isCollapsed = legendWrap.classList.toggle('collapsed');
+      legendToggle.setAttribute('aria-expanded', String(!isCollapsed));
+    });
+  }
   
   // =========================================================================
   // LIVE SIMULATION EXAM SETUP, ESCALATION, DIAGNOSIS & DEBRIEF
@@ -1164,5 +1290,6 @@ export function createUiController({ state, sound, autoStartTest, getSceneContro
     updateTitleSummary,
     getUnitReadoutText,
     openExamDiagnosisModal,
+    openMissionCompleteModal,
   };
 }
