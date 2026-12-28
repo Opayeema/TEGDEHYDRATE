@@ -1,0 +1,56 @@
+name: Bug report
+description: Report a bug in physics, fault behavior, 3D scene, UI, or offline PWA mode.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue! Please fill in the fields below so maintainers can reproduce it quickly.
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and what you expected instead.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Physics / Process equations (js/physics.js)
+        - Fault library / alarms (js/faults.js)
+        - 3D scene / WebGL (js/scene.js)
+        - UI / HUD / Career / Exam (js/ui.js)
+        - Offline / PWA install
+        - Documentation
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Free Sandbox (or Mission ID)
+        2. Inject fault / adjust slider ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: input
+    id: fault_or_seed
+    attributes:
+      label: Active Fault ID or Exam Seed (if applicable)
+      placeholder: "e.g. flt_plugging or Seed 4281"
+  - type: input
+    id: environment
+    attributes:
+      label: Device, OS & Browser
+      placeholder: "e.g. Windows 11 / Chrome 131, iPhone 15 / Safari 18, Android / Chrome"
+    validations:
+      required: true
+  - type: textarea
+    id: console_logs
+    attributes:
+      label: Browser console errors or screenshots (optional)
+      render: text

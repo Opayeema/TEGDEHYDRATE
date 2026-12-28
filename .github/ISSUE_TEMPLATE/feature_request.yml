@@ -1,0 +1,42 @@
+name: Feature request
+description: Suggest a new fault scenario, physics improvement, classroom tool, or UX enhancement.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Have an idea for improving TEG Rig Operator? Share the learning goal and proposed behavior below.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or learning objective
+      description: What gas-processing concept, workflow, or classroom need does this address?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe how the feature should work (parameters, units, fault effects, or UI location).
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Primary area
+      options:
+        - Lecturer configuration (js/config.js)
+        - Physics model (js/physics.js)
+        - New fault / mission (js/faults.js)
+        - 3D visualization (js/scene.js)
+        - HUD / accessibility / mobile (js/ui.js)
+        - Offline / PWA
+        - Documentation
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered or engineering references (optional)
+      description: e.g., GPSA Engineering Data Book sections, textbooks, or simpler workarounds.
